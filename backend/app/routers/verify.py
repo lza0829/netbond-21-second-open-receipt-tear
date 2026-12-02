@@ -16,9 +16,8 @@ router = APIRouter(tags=["核读廊"])
 
 @router.get("/核读廊")
 def list_proj():
+    """只读。读侧刷新不得改任何凭证归属。"""
     with db() as conn:
-        from app.services.cred_lane import replay_open_cred
-        replay_open_cred(conn)
         return [row_dict(r) for r in conn.execute("SELECT * FROM verify_proj ORDER BY id DESC LIMIT 80").fetchall()]
 
 
@@ -76,6 +75,54 @@ def self_check():
     with db() as conn:
         problems = consistency_violations(conn)
         return {"通过": not problems, "问题": problems}
+
+
+@router.get("/核读廊/凭证归属")
+def cred_ownership():
+    """凭证归属旁读：每张已下发的证，匣内绑定会话 vs 回执/廊上写着的会话。
+
+    后开会话的回执行若出现先开的号，这里并排列出「回执写的」与「匣内绑定」，
+    读侧一起看，不把廊上的字抹掉。
+    """
+    with db() as conn:
+        rows = conn.execute(
+            """
+            SELECT c.id AS cred_id, c.device_id, c.session_id AS bound_session_id,
+                   c.status, c.ssid,
+                   s.status AS bound_session_status
+            FROM credentials c
+            LEFT JOIN join_sessions s ON s.id = c.session_id
+            ORDER BY c.id
+            """
+        ).fetchall()
+        out = []
+        for r in rows:
+            bound = r["bound_session_id"]
+            steps = conn.execute(
+                "SELECT id, session_id, step_no, result, detail FROM handshake_steps "
+                "WHERE cred_id=? ORDER BY id",
+                (r["cred_id"],),
+            ).fetchall()
+            projs = conn.execute(
+                "SELECT id, projection FROM verify_proj WHERE kind='凭证' AND ref_id=? ORDER BY id",
+                (r["cred_id"],),
+            ).fetchall()
+            receipt_sessions = sorted({s["session_id"] for s in steps})
+            out.append(
+                {
+                    "凭证": r["cred_id"],
+                    "设备": r["device_id"],
+                    "SSID": r["ssid"],
+                    "状态": r["status"],
+                    "匣内绑定会话": bound,
+                    "绑定会话状态": r["bound_session_status"],
+                    "回执会话": receipt_sessions,
+                    "回执": [row_dict(s) for s in steps],
+                    "廊上投影": [row_dict(p) for p in projs],
+                    "回执与绑定一致": all(s == bound for s in receipt_sessions),
+                }
+            )
+        return out
 
 
 class FaultIn(BaseModel):

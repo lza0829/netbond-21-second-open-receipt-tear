@@ -64,6 +64,10 @@ class Server:
         self.proc = None
 
     def __enter__(self):
+        self.start()
+        return self
+
+    def start(self):
         env = dict(os.environ, NETBOND_DB=self.db_path)
         self.proc = subprocess.Popen(
             [str(VENV_PY), "-m", "uvicorn", "app.main:app",
@@ -76,12 +80,18 @@ class Server:
             try:
                 r = httpx.get(self.base + "/api/健康", timeout=2)
                 if r.status_code == 200:
-                    return self
+                    return
             except Exception:
                 pass
             time.sleep(0.2)
         self.stop()
         raise RuntimeError("uvicorn 起不来")
+
+    def restart(self):
+        """同一临时库文件，停服再拉起（验重启后归属不漂移）。"""
+        self.stop()
+        self.start()
+        return self
 
     def __exit__(self, *exc):
         self.stop()
@@ -103,6 +113,16 @@ class Server:
         conn.row_factory = sqlite3.Row
         return conn
 
+    # —— 独立写连接：仅测试造脏数据用（模拟「廊上写了别人的号」） ——
+    def rw_conn(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def exec_write(self, sql: str, args=()) -> None:
+        with self.rw_conn() as conn:
+            conn.execute(sql, args)
+
     def q(self, sql: str, args=()):
         with self.ro_conn() as conn:
             return [dict(r) for r in conn.execute(sql, args).fetchall()]
@@ -123,6 +143,10 @@ class Server:
 
     def creds(self, device_id: int):
         return self.q("SELECT * FROM credentials WHERE device_id=? ORDER BY id", (device_id,))
+
+    def cred_binding(self, cred_id: int):
+        row = self.one("SELECT session_id FROM credentials WHERE id=?", (cred_id,))
+        return row["session_id"] if row else None
 
     def gate_events(self, device_id: int):
         return self.q("SELECT * FROM gate_events WHERE device_id=? ORDER BY id", (device_id,))

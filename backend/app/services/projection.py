@@ -1,6 +1,7 @@
 """核读廊读侧：争配结论从 gate_events 事件流复算，并与状态表/实时投影对拍。"""
 from __future__ import annotations
-from app.db import ACTIVE_GATE_STATES, CONTEND_REJECT, CONTEND_SUPERSEDE
+from app.db import ACTIVE_GATE_STATES, CLOSED_GATE_STATES, CONTEND_REJECT, CONTEND_SUPERSEDE
+from app.services.cred_lane import cred_binding_violations
 
 
 def recompute_contention(conn, device_id: int) -> dict:
@@ -138,15 +139,16 @@ def consistency_violations(conn) -> list[dict]:
             {"检查": "单设备单开闸", "设备": r["device_id"], "问题": f"存在{r['c']}条并行开闸中会话"}
         )
 
-    # 2) 有效凭证只能挂在仍有效的开闸会话上；不得挂到已挤开/已回退会话
+    # 2) 有效凭证不得挂在已中止的会话上（已挤开/已回退/已关闸/握手失败）。
+    #    握手满步成功入网的会话是正常收口，设备此后仍持这张凭证，不算串账。
     bad_cred = conn.execute(
         """
         SELECT c.id AS cred_id, c.session_id, s.status AS sstatus
         FROM credentials c
         JOIN join_sessions s ON s.id = c.session_id
-        WHERE c.status='有效' AND s.status NOT IN (?,?)
+        WHERE c.status='有效' AND s.status NOT IN (?,?,?)
         """,
-        ACTIVE_GATE_STATES,
+        (*ACTIVE_GATE_STATES, "已入网"),
     ).fetchall()
     for r in bad_cred:
         problems.append(
@@ -178,7 +180,10 @@ def consistency_violations(conn) -> list[dict]:
             problems.append(
                 {"检查": "挤开新会话", "事件": ev["id"], "问题": "挤开产生的新会话行不存在"}
             )
-        elif new["status"] not in ACTIVE_GATE_STATES + ("已挤开",):
+        elif new["status"] == "已挤开":
+            # 链式挤开下中间的新会话被后续再挤开，属正常
+            pass
+        elif new["status"] not in ACTIVE_GATE_STATES + CLOSED_GATE_STATES:
             problems.append(
                 {"检查": "挤开新会话", "事件": ev["id"], "问题": f"新会话状态异常：{new['status']}"}
             )
@@ -225,4 +230,21 @@ def consistency_violations(conn) -> list[dict]:
             problems.append(
                 {"检查": "拒开无新会话", "事件": ev["id"], "问题": "拒开事件竟挂了新会话号"}
             )
+
+    # 6) 回执与核读廊上写着的凭证号，逐条按匣内绑定核对（只报告，不抹字）
+    problems.extend(cred_binding_violations(conn))
+
+    # 7) 同一张已下发的证不得被两笔会话同时握成功：任一凭证的成功回执只能来自一个会话
+    for r in conn.execute(
+        "SELECT cred_id, COUNT(DISTINCT session_id) AS c FROM handshake_steps "
+        "WHERE cred_id IS NOT NULL AND result='通过' "
+        "GROUP BY cred_id HAVING c > 1"
+    ).fetchall():
+        problems.append(
+            {
+                "检查": "一证一握",
+                "凭证": r["cred_id"],
+                "问题": f"同一张凭证被{r['c']}笔会话握手成功",
+            }
+        )
     return problems

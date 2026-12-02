@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 PY="$(cd .. && pwd)/.venv/bin/python"
 [ -x "$PY" ] || PY="python3"
 status=0
-for f in t1_fork_pair.py t2_concurrent_crash.py t3_credential_ownership.py t4_reject_triple.py t5_lever_flip.py; do
+for f in t1_fork_pair.py t2_concurrent_crash.py t3_credential_ownership.py t4_reject_triple.py t5_lever_flip.py t6_cred_bound_ownership.py; do
   echo
   echo "############################################################"
   echo "# 跑 $f"

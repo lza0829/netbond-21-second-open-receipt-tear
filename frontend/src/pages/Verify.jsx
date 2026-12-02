@@ -6,14 +6,15 @@ export default function Verify() {
   const [sum, setSum] = useState(null);
   const [check, setCheck] = useState(null);
   const [devices, setDevices] = useState([]);
+  const [ownership, setOwnership] = useState([]);
   const [deviceId, setDeviceId] = useState("");
   const [recon, setRecon] = useState(null);
   const [diff, setDiff] = useState(null);
   const [err, setErr] = useState("");
 
   const load = () =>
-    Promise.all([api("/核读廊"), api("/核读廊/摘要"), api("/核读廊/自检"), api("/待入网册")])
-      .then(([r, s, c, d]) => { setRows(r); setSum(s); setCheck(c); setDevices(d); if (!deviceId && d[0]) setDeviceId(String(d[0].id)); })
+    Promise.all([api("/核读廊"), api("/核读廊/摘要"), api("/核读廊/自检"), api("/待入网册"), api("/核读廊/凭证归属")])
+      .then(([r, s, c, d, o]) => { setRows(r); setSum(s); setCheck(c); setDevices(d); setOwnership(o); if (!deviceId && d[0]) setDeviceId(String(d[0].id)); })
       .catch((e) => setErr(String(e.message || e)));
 
   const reconLoad = (id) =>
@@ -70,6 +71,25 @@ export default function Verify() {
       )}
 
       {err && <div className="err">{err}</div>}
+      <h3 className="sub">凭证归属（匣内绑定 vs 回执/廊上，按绑定核对）</h3>
+      <table>
+        <thead><tr><th>凭证</th><th>设备</th><th>匣内绑定会话</th><th>绑定会话状态</th><th>回执会话</th><th>状态</th><th>是否一致</th></tr></thead>
+        <tbody>
+          {ownership.length === 0 && <tr><td colSpan="7" className="mono muted">尚无可核对的已下发凭证</td></tr>}
+          {ownership.map((o) => (
+            <tr key={o.凭证} className={o.回执与绑定一致 ? "" : "row-closed"}>
+              <td className="mono">{o.凭证}</td>
+              <td className="mono">{o.设备}</td>
+              <td className="mono">{o.匣内绑定会话 ?? "—"}</td>
+              <td className="mono">{o.绑定会话状态 ?? "—"}</td>
+              <td className="mono">{o.回执会话.length ? o.回执会话.join(" / ") : "—"}</td>
+              <td><span className={"pill" + (o.状态 !== "有效" ? " bad" : "")}>{o.状态}</span></td>
+              <td>{o.回执与绑定一致 ? "一致" : "不一致（廊上写的与匣内绑定并排看，不抹字）"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
       <h3 className="sub">核读廊投影流</h3>
       <table>
         <thead><tr><th>编号</th><th>种类</th><th>引用</th><th>投影</th><th>时间</th></tr></thead>

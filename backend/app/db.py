@@ -76,7 +76,9 @@ def init_schema(conn: sqlite3.Connection) -> None:
           result TEXT NOT NULL,
           at TEXT NOT NULL,
           detail TEXT,
-          FOREIGN KEY(session_id) REFERENCES join_sessions(id)
+          cred_id INTEGER,
+          FOREIGN KEY(session_id) REFERENCES join_sessions(id),
+          FOREIGN KEY(cred_id) REFERENCES credentials(id)
         );
         CREATE TABLE IF NOT EXISTS rollback_marks (
           id INTEGER PRIMARY KEY,
@@ -156,3 +158,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE rollback_marks ADD COLUMN device_id INTEGER")
     if "watermark" not in cols:
         conn.execute("ALTER TABLE rollback_marks ADD COLUMN watermark TEXT")
+    # 老库 handshake_steps 补列：回执写明的凭证号（与 detail 文字并行留痕）
+    step_cols = {r["name"] for r in conn.execute("PRAGMA table_info(handshake_steps)").fetchall()}
+    if "cred_id" not in step_cols:
+        conn.execute("ALTER TABLE handshake_steps ADD COLUMN cred_id INTEGER")

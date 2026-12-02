@@ -15,9 +15,8 @@ class IssueIn(BaseModel):
 
 @router.get("/凭证匣")
 def list_creds():
+    """只读。归属在下发那一刻写死（credentials.session_id），刷新绝不改挂。"""
     with db() as conn:
-        from app.services.cred_lane import replay_open_cred
-        replay_open_cred(conn)
         return [row_dict(r) for r in conn.execute("SELECT * FROM credentials ORDER BY id DESC").fetchall()]
 
 
@@ -45,10 +44,10 @@ def issue_cred(body: IssueIn):
         cid = cur.lastrowid
         conn.execute(
             "UPDATE join_sessions SET status='握手中', detail=? WHERE id=?",
-            ("凭证已下发，待握手", body.session_id),
+            (f"凭证{cid}已下发，绑会话{body.session_id}，待握手", body.session_id),
         )
         conn.execute(
             "INSERT INTO verify_proj(kind, ref_id, projection, at) VALUES (?,?,?,?)",
-            ("凭证", cid, f"有效·v{ver}·{body.ssid}", now_iso()),
+            ("凭证", cid, f"有效·v{ver}·凭证号{cid}·会话{body.session_id}·{body.ssid}", now_iso()),
         )
         return row_dict(conn.execute("SELECT * FROM credentials WHERE id=?", (cid,)).fetchone())

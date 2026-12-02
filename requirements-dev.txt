@@ -1,0 +1,2 @@
+# 验收夹具额外依赖（运行后端只需 backend/requirements.txt）
+httpx==0.28.1
